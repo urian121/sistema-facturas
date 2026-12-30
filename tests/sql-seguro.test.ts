@@ -84,6 +84,65 @@ describe("revisarConsulta", () => {
     expect(revisarConsulta("SELECT pg_read_file('/etc/passwd') FROM registros").ok).toBe(false);
   });
 
+  it.each([
+    "SELECT r.document_id FROM registros r, registro_lineas l WHERE l.registro_id = r.id",
+    "SELECT sum(total) FROM registros WHERE extract(year FROM fecha_emision) = 2026",
+    "SELECT document_id FROM registros WHERE moneda IS DISTINCT FROM 'EUR'",
+    "SELECT x.n FROM (SELECT count(*) AS n FROM registros) x",
+    "SELECT r.document_id, c FROM registros r, registro_contratos rc, unnest(rc.clausulas_destacadas) c",
+    "WITH a AS (SELECT * FROM registros), b AS (SELECT * FROM a) SELECT count(*) FROM a, b",
+    "SELECT document_id FROM registros WHERE resumen ILIKE '%from usuarios, public.x%'",
+    "SELECT tipo_documento, count(*) FROM registros GROUP BY tipo_documento, moneda ORDER BY 2, 1",
+  ])("acepta %s", (sql) => {
+    expect(revisarConsulta(sql)).toEqual({ ok: true, sql });
+  });
+
+  it.each([
+    "SELECT * FROM public.registros",
+    'SELECT * FROM "public"."registros"',
+    "SELECT * FROM registros r JOIN public . documents d ON d.id = r.document_id",
+  ])("rechaza el esquema explícito, que se salta las vistas por usuario: %s", (sql) => {
+    const veredicto = revisarConsulta(sql);
+
+    expect(veredicto.ok).toBe(false);
+    if (!veredicto.ok) expect(veredicto.motivo).toMatch(/esquema/);
+  });
+
+  it.each([
+    "SELECT a.usuario_email FROM registros r, auditoria_login a",
+    "SELECT * FROM registros r JOIN documents d ON d.id = r.document_id, auditoria_login a",
+    'SELECT * FROM registros,"auditoria_login"',
+    "SELECT * FROM (registros r CROSS JOIN auditoria_login a)",
+    "SELECT (SELECT max(usuario_email) FROM auditoria_login) FROM registros",
+    "SELECT 1.FROM auditoria_login",
+    "SELECT * FROM registros r JOIN documents d ON r.limit = 1, auditoria_login",
+  ])("rechaza una tabla ajena esté donde esté: %s", (sql) => {
+    const veredicto = revisarConsulta(sql);
+
+    expect(veredicto.ok).toBe(false);
+    if (!veredicto.ok) expect(veredicto.motivo).toMatch(/auditoria_login/);
+  });
+
+  it.each([
+    "WITH auditoria_login AS (SELECT * FROM auditoria_login) SELECT * FROM auditoria_login",
+    "SELECT (WITH auditoria_login AS (SELECT 1) SELECT 1), a.* FROM auditoria_login a",
+    "SELECT ', auditoria_login as (' FROM auditoria_login",
+  ])("no deja colar una tabla real con el nombre de una CTE: %s", (sql) => {
+    expect(revisarConsulta(sql).ok).toBe(false);
+  });
+
+  it.each([
+    "SELECT set_config('app.usuario_email', 'otra@persona.com', true) FROM registros",
+    "SELECT query_to_xml('select * from auditoria_login', true, true, '') FROM registros",
+    "SELECT * FROM registros WHERE id IN (TABLE auditoria_login)",
+    "SELECT 1) AS x, (SELECT 2",
+    "SELECT E'\\' FROM auditoria_login, registros WHERE '' = ''",
+    "SELECT $$a$$ FROM registros",
+    'SELECT * FROM U&"auditoria\\005flogin"',
+  ])("rechaza otras vías de escape: %s", (sql) => {
+    expect(revisarConsulta(sql).ok).toBe(false);
+  });
+
   it("rechaza una consulta vacía", () => {
     expect(revisarConsulta("   ").ok).toBe(false);
   });
@@ -105,8 +164,15 @@ describe("ejecutarConsulta", () => {
     await ejecutarConsulta("SELECT sum(total) AS total_facturado FROM registros", EMAIL_PRUEBA);
 
     const sqls = clienteQuery.mock.calls.map(([sql]) => sql);
-    expect(sqls[0]).toBe("BEGIN READ ONLY");
+    expect(sqls[0]).toBe("BEGIN");
     expect(sqls[1]).toContain("statement_timeout");
+    // Postgres rechaza CREATE VIEW (también TEMP) en una transacción READ ONLY:
+    // va después de la última vista y justo antes de la consulta del modelo.
+    const soloLectura = sqls.indexOf("SET TRANSACTION READ ONLY");
+    const ultimaVista = sqls.findLastIndex((s: string) => s.includes("CREATE TEMP VIEW"));
+    expect(ultimaVista).toBeGreaterThan(0);
+    expect(soloLectura).toBe(ultimaVista + 1);
+    expect(sqls[soloLectura + 1]).toContain("SELECT * FROM (SELECT sum(total)");
     expect(sqls.at(-1)).toBe("ROLLBACK");
     expect(release).toHaveBeenCalled();
   });

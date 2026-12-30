@@ -12,9 +12,10 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 App de gestión documental (facturas, recibos, contratos) en Next.js 16 + React 19 +
 TypeScript, con PostgreSQL/pgvector como base de datos y OpenAI como proveedor de
-modelo de visión y embeddings. La descripción completa del producto y su
-arquitectura está en `README.md` — léelo antes de tocar `src/lib/planificador.ts`,
-`src/lib/sql-seguro.ts` o los esquemas de `src/lib/schemas/`.
+modelo de visión y embeddings. `README.md` sólo describe el producto y cómo
+arrancarlo; el porqué de cada decisión está en los comentarios del código — léelos
+antes de tocar `src/lib/planificador.ts`, `src/lib/sql-seguro.ts` o los esquemas de
+`src/lib/schemas/`.
 
 ### Comandos
 
@@ -27,8 +28,10 @@ arquitectura está en `README.md` — léelo antes de tocar `src/lib/planificado
 - `npm run build`
 
 Antes de dar por terminado un cambio, `npm test` y `npm run build` deben pasar sin
-errores. Cada push a `master` despliega a producción (ver "Despliegue" en
-`README.md`), así que esa rama tiene que quedar siempre en verde.
+errores. Cada push a `master` despliega a producción (build:
+`npm ci --include=dev && npm run build`; arranque:
+`node scripts/migrate.mjs && npx next start`), así que esa rama tiene que quedar
+siempre en verde.
 
 ### Convenciones
 
@@ -42,8 +45,8 @@ errores. Cada push a `master` despliega a producción (ver "Despliegue" en
   modelo por defecto). El proyecto usa la API de OpenAI directamente, sin OpenRouter
   ni Docker para la base local — se retiraron a propósito; no los reintroduzcas.
 - El SQL que genera el modelo para el chat pasa siempre por
-  `src/lib/sql-seguro.ts` antes de ejecutarse (regex de verbos prohibidos +
-  transacción `READ ONLY` + `statement_timeout` + `LIMIT`: defensa en profundidad, no
+  `src/lib/sql-seguro.ts` antes de ejecutarse (verbos prohibidos + tablas permitidas +
+  vistas por usuario + transacción `READ ONLY` + `statement_timeout` + `LIMIT`: defensa en profundidad, no
   un único punto de fallo). Cualquier cambio ahí necesita tests nuevos en
   `tests/sql-seguro.test.ts`.
 - `.env.local` no está commiteado; usa `.env.local-example` como plantilla y no le
